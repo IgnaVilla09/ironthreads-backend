@@ -1,5 +1,6 @@
 import { env } from '../../config/env';
 import { AppError } from '../../shared/errors/app-error';
+import { logger } from '../../shared/utils/logger';
 
 type TiendaNubeCustomer = {
   email: string | null;
@@ -11,14 +12,40 @@ type TiendaNubeCustomer = {
 
 type CustomersPage = { items: TiendaNubeCustomer[]; total: number; perPage: number };
 
+function connectionDiagnostic(error: unknown, depth = 0): unknown {
+  if (!error || typeof error !== 'object' || depth > 4) return undefined;
+  const details = error as Record<string, unknown>;
+  return {
+    name: typeof details.name === 'string' ? details.name : undefined,
+    code: typeof details.code === 'string' ? details.code : undefined,
+    syscall: typeof details.syscall === 'string' ? details.syscall : undefined,
+    hostname: typeof details.hostname === 'string' ? details.hostname : undefined,
+    address: typeof details.address === 'string' ? details.address : undefined,
+    port: typeof details.port === 'number' ? details.port : undefined,
+    cause: connectionDiagnostic(details.cause, depth + 1),
+    errors: Array.isArray(details.errors)
+      ? details.errors.map((item) => connectionDiagnostic(item, depth + 1))
+      : undefined,
+  };
+}
+
 async function request<T>(endpoint: string, adminApiKey?: string, options: { method?: 'GET' | 'POST'; body?: unknown } = {}): Promise<T> {
-  const response = await fetch(new URL(endpoint, env.ABANDONED_API_URL), {
+  const url = new URL(endpoint, env.ABANDONED_API_URL);
+  const startedAt = Date.now();
+  const response = await fetch(url, {
     method: options.method ?? 'GET',
     headers: {
       'Content-Type': 'application/json',
       ...(adminApiKey ? { 'x-admin-api-key': adminApiKey } : {}),
     },
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  }).catch((error: unknown) => {
+    logger.error('Tienda Nube: fallo de conexion con la API', {
+      target: `${url.origin}${url.pathname}`,
+      elapsedMs: Date.now() - startedAt,
+      error: connectionDiagnostic(error),
+    });
+    throw error;
   });
 
   const rawText = await response.text();
